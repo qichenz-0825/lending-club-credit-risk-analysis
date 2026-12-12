@@ -177,6 +177,24 @@
       delinquency guardrails need six months or more of performance.</p>
   </section>
 
+  <section>
+    <h2>8. Segment: mortgage holders with high card use</h2>
+    <div class="bluf" id="mort-bluf"></div>
+    <div class="controls">
+      <select id="mort-group" aria-label="Compare mortgage holders with"></select>
+      <button data-mort="FICO" aria-pressed="true">By FICO</button>
+      <button data-mort="Income" aria-pressed="false">By income</button>
+      <button data-mort="DTI" aria-pressed="false">By DTI</button>
+    </div>
+    <div class="grid2">
+      <div id="chart-mort-band" class="chart"></div>
+      <div id="chart-mort-adj" class="chart"></div>
+    </div>
+    <p class="note">Debt-consolidation and credit-card loans, card utilization 50%+, 36-month loans issued 2014–2015.
+      Adjusted = compared within FICO × income × DTI cells, with the same cell weights for both groups.
+      This is an association, not a causal effect, and the data has no home value or mortgage balance.</p>
+  </section>
+
   <footer>Built with DuckDB, pandas and Plotly. Source: Kaggle "All Lending Club loan data".
     Bad = Charged Off or 31–120 days late; Good = Fully Paid; other statuses excluded.</footer>
 </main>
@@ -479,7 +497,40 @@ function drawAB() {
 ["ab-p1", "ab-mde", "ab-alpha", "ab-power", "ab-volume"].forEach(id =>
   document.getElementById(id).addEventListener("input", drawAB));
 
-function drawAll() { drawYearly(); drawMonthly(); drawBands(); drawMixRate(); drawGrade(); drawDriver(); drawSeparation(); drawIV(); drawDrift(); drawModel(); drawAB(); }
+// 8. Mortgage-holder segment
+let mortView = "FICO";
+const mortSel = document.getElementById("mort-group");
+Object.keys(DATA.mortgage).forEach(n => mortSel.add(new Option("vs. " + n.toLowerCase(), n)));
+function drawMortgage() {
+  const m = DATA.mortgage[mortSel.value], rows = m.bands[mortView];
+  const other = { "Everyone without a mortgage": "No mortgage", "Renters": "Renters", "Outright owners": "Outright owners" }[mortSel.value];
+  document.getElementById("mort-bluf").innerHTML =
+    `<b>Mortgage holders default less, even after adjusting for FICO, income and DTI: ${pct(m.adjusted[0])} vs. ${pct(m.adjusted[1])}.</b>
+     The raw gap is wider (${pct(m.raw[0])} vs. ${pct(m.raw[1])}) partly because mortgage holders also have higher scores and incomes.`;
+  const line = (key, name, color) => ({
+    type: "scatter", mode: "lines+markers", name, x: rows.map(r => r.band), y: rows.map(r => r[key]),
+    line: { color, width: 2 }, marker: { color, size: 9 }, customdata: rows.map(r => r["n_" + key]),
+    hovertemplate: `${name}<br>${mortView} %{x}<br>Bad rate: %{y:.1%}<br>Loans: %{customdata:,}<extra></extra>` });
+  Plotly.react("chart-mort-band", [line("mortgage", "Mortgage", css("--c1")), line("other", other, css("--c2"))],
+    layout({ yaxis: { tickformat: ".0%", title: "Bad rate", gridcolor: css("--border"), range: [0, 0.25] },
+             xaxis: { title: { text: mortView + " at application", standoff: 12 }, automargin: true, type: "category", gridcolor: css("--border") },
+             margin: { l: 56, r: 16, t: 16, b: 48 } }), CONFIG);
+  const bar = (i, name, color) => ({
+    type: "bar", name, x: ["Raw", "Adjusted"], y: [m.raw[i], m.adjusted[i]], marker: { color },
+    text: [pct(m.raw[i]), pct(m.adjusted[i])], textposition: "outside", cliponaxis: false,
+    hovertemplate: `${name}<br>%{x}: %{y:.1%}<extra></extra>` });
+  Plotly.react("chart-mort-adj", [bar(0, "Mortgage", css("--c1")), bar(1, other, css("--c2"))],
+    layout({ barmode: "group", yaxis: { tickformat: ".0%", title: "Bad rate", gridcolor: css("--border"), range: [0, 0.21] },
+             margin: { l: 56, r: 16, t: 16, b: 48 } }), CONFIG);
+}
+mortSel.addEventListener("change", drawMortgage);
+document.querySelectorAll("[data-mort]").forEach(b => b.addEventListener("click", () => {
+  mortView = b.dataset.mort;
+  document.querySelectorAll("[data-mort]").forEach(o => o.setAttribute("aria-pressed", o === b));
+  drawMortgage();
+}));
+
+function drawAll() { drawYearly(); drawMonthly(); drawBands(); drawMixRate(); drawGrade(); drawDriver(); drawSeparation(); drawIV(); drawDrift(); drawModel(); drawAB(); drawMortgage(); }
 drawAll();
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", drawAll);
 </script>

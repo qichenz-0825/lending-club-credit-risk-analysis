@@ -111,6 +111,55 @@ def pd_model(con):
     return {"metrics": metrics, "roc": roc, "calibration": json.loads(by.to_json(orient="records")), "coefs": coefs}
 
 
+def mortgage_segment(con):
+    """Mortgage vs. no mortgage among debt-consolidation loans with card utilization of 50%+.
+
+    Same method as notebook 09: the adjusted rates compare the groups within
+    FICO x income x DTI cells, then apply the same cell weights to both groups.
+    """
+    df = con.sql("""
+        SELECT bad_flag, home_ownership, (home_ownership = 'MORTGAGE')::INT AS has_mortgage,
+               fico_range_low AS fico, annual_inc, dti
+        FROM cohort
+        WHERE purpose IN ('credit_card', 'debt_consolidation')
+          AND bad_flag IS NOT NULL AND revol_util >= 50 AND dti IS NOT NULL
+    """).df()
+    fico_edges = [0, 670, 680, 690, 700, 720, 900]
+    fico_labels = ["660–669", "670–679", "680–689", "690–699", "700–719", "720+"]
+    df["fico_band"] = pd.cut(df["fico"], fico_edges, right=False, labels=fico_labels)
+    df["income_cell"] = pd.qcut(df["annual_inc"], 10, duplicates="drop")
+    df["dti_cell"] = pd.qcut(df["dti"], 5)
+
+    # Rounder bands for display only
+    views = {
+        "FICO": df["fico_band"],
+        "Income": pd.cut(df["annual_inc"], [0, 40e3, 60e3, 80e3, 100e3, np.inf], right=False,
+                         labels=["<$40k", "$40–60k", "$60–80k", "$80–100k", "$100k+"]),
+        "DTI": pd.cut(df["dti"], [0, 10, 20, 30, np.inf], right=False, labels=["0–10", "10–20", "20–30", "30+"]),
+    }
+
+    def adjusted(d):
+        cells = d.groupby(["fico_band", "income_cell", "dti_cell", "has_mortgage"], observed=True)["bad_flag"]
+        cells = cells.agg(["size", "mean"]).unstack()
+        cells = cells[cells["size"].min(axis=1) >= 30]
+        weight = cells["size"].sum(axis=1) / cells["size"].sum().sum()
+        return [float((cells["mean"][m] * weight).sum()) for m in (1, 0)]
+
+    out = {}
+    for name, others in {"Everyone without a mortgage": None, "Renters": "RENT", "Outright owners": "OWN"}.items():
+        d = df if others is None else df[df["home_ownership"].isin(["MORTGAGE", others])]
+        raw = d.groupby("has_mortgage")["bad_flag"].mean()
+        bands = {}
+        for view, band in views.items():
+            g = d.groupby([band.loc[d.index].rename("band"), "has_mortgage"], observed=True)["bad_flag"]
+            g = g.agg(["size", "mean"]).unstack()
+            bands[view] = [{"band": str(b), "mortgage": float(row["mean"][1]), "other": float(row["mean"][0]),
+                            "n_mortgage": int(row["size"][1]), "n_other": int(row["size"][0])}
+                           for b, row in g.iterrows()]
+        out[name] = {"raw": [float(raw[1]), float(raw[0])], "adjusted": adjusted(d), "bands": bands}
+    return out
+
+
 def main():
     con = get_connection()
     data = {}
@@ -245,6 +294,7 @@ def main():
 
     data["iv"] = feature_iv(con)
     data["model"] = pd_model(con)
+    data["mortgage"] = mortgage_segment(con)
 
     data["drift"] = records(con, """
         SELECT grade, YEAR(issue_date) AS year, COUNT(*) AS n_loans, AVG(bad_flag) AS bad_rate
