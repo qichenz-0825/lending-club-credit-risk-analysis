@@ -512,7 +512,7 @@ function drawMortgage() {
     line: { color, width: 2 }, marker: { color, size: 9 }, customdata: rows.map(r => r["n_" + key]),
     hovertemplate: `${name}<br>${mortView} %{x}<br>Bad rate: %{y:.1%}<br>Loans: %{customdata:,}<extra></extra>` });
   Plotly.react("chart-mort-band", [line("mortgage", "Mortgage", css("--c1")), line("other", other, css("--c2"))],
-    layout({ yaxis: { tickformat: ".0%", title: "Bad rate", gridcolor: css("--border"), range: [0, 0.25] },
+    layout({ yaxis: { tickformat: ".0%", title: "Bad rate", gridcolor: css("--border"), range: [0, 0.27] },
              xaxis: { title: { text: mortView + " at application", standoff: 12 }, automargin: true, type: "category", gridcolor: css("--border") },
              margin: { l: 56, r: 16, t: 16, b: 48 } }), CONFIG);
   const bar = (i, name, color) => ({
