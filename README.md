@@ -23,6 +23,7 @@ Hover, toggle and filter every result in the browser.
 | 7 | **Are the features model-ready?** | Yes: no pair has \|ρ\| > 0.7 (max 0.49, income vs. loan amount), and all 8 are **WOE-transformed** with no missing values. |
 | 8 | **How big must a pricing A/B test be?** | Detecting a 30% → 32% take-up lift from a 1-point APR cut needs **~8,400 applicants per group** (~2 months at 10k offers/month); halving the lift quadruples the sample. Guardrails: early delinquency and risk-adjusted return. |
 | 9 | **How good is a simple PD model?** | A WOE logistic regression on 8 features scores **out-of-time AUC 0.655 / Gini 0.31 / KS 0.22**, about **90% of grade's Gini (0.34)**, with no overfitting. Discrimination holds out of time but **calibration drifts** (predicted 14.2% vs. actual 14.7%), so the intercept needs recalibrating. |
+| 10 | **Is there a lower-risk group among heavy card users?** | Debt-consolidation borrowers with a **mortgage** and card utilization of 50%+ default less than similar-utilization borrowers without one: **12.7% vs. 17.6%** raw, **13.8% vs. 16.6%** after adjusting for FICO, income and DTI. They are 26% of consolidation loans. |
 
 ### Recommendations
 1. **Tighten approval or cap exposure in grades E–G** (4.6% of loans) and redirect volume to **B–C**, the best risk-adjusted segment. Don't simply raise E–G rates: higher prices worsen **adverse selection**.
@@ -157,7 +158,7 @@ Demand rose; the decline came from approvals.
 * **Missing employment length** is the strongest single flag (21.1% vs. 14–15%): missing not at random, so it gets its own bin rather than being imputed.
 * Tiny categories (`wedding` 11 loans, `educational` 1, home ownership `ANY` 2) show 0% bad rates only by chance and must be merged.
 * The max/min ratio ignores bin sizes (purpose ranks high because of `small_business`, 0.9% of loans). **Information Value** weights every bin: income scores **IV = 0.06 (weak)**, with WOE rising monotonically from −0.37 (< \$40k) to +0.38 (≥ \$100k).
-* Counter-intuitive: mortgage holders default **less** than outright owners (11.8% vs. 15.4%). A plausible explanation is prior bank underwriting; this still needs testing.
+* Counter-intuitive: mortgage holders default **less** than outright owners (11.8% vs. 15.4%). A plausible explanation is prior bank underwriting; [finding 8](#8-segment-analysis-mortgage-holders-with-high-card-use) tests whether the gap survives controls.
 * **Feature rule:** only information available **at the decision point**. `total_pymnt`, `recoveries`, `last_pymnt_d` and `last_fico_range_*` are post-origination and would leak the outcome.
 
 → [notebook 05](Notebooks/05_application_risk_drivers.ipynb)
@@ -213,6 +214,21 @@ Try other assumptions in the dashboard's **A/B test planner**. → [notebook 07]
 
 → [notebook 08](Notebooks/08_pd_model_logistic_regression.ipynb)
 
+### 8. Segment analysis: mortgage holders with high card use
+![Bad rate by FICO band, with and without a mortgage](images/mortgage_segment_by_fico.png)
+
+| Debt-consolidation loans, utilization 50%+ | Mortgage | No mortgage | Gap |
+|---|---:|---:|---:|
+| Raw bad rate | 12.7% | 17.6% | 4.9 pp |
+| **Adjusted for FICO, income, DTI** | **13.8%** | **16.6%** | **2.8 pp** (95% CI 2.5–3.1) |
+| Adjusted, vs. renters only | 13.7% | 16.8% | 3.0 pp |
+| Adjusted, vs. outright owners only | 13.3% | 15.3% | 2.0 pp |
+
+* **Method:** direct standardization. Compare the groups within FICO × income × DTI cells, then apply the same cell weights to both groups (206,712 loans). Mortgage holders default less in 82% of the 260 largest cells.
+* **Use:** a natural first group to *test* for a secured product. This is an association, not a causal effect, and the data does not include home value or mortgage balance.
+
+→ [notebook 09](Notebooks/09_mortgage_holder_segment.ipynb)
+
 ---
 
 ## Limitations
@@ -236,6 +252,7 @@ Try other assumptions in the dashboard's **A/B test planner**. → [notebook 07]
 - [x] Correlation check and WOE transformation of the shortlisted features
 - [x] A/B test design and sample-size planner for a pricing change
 - [x] PD model: WOE logistic regression; AUC, Gini, KS, calibration; benchmark vs. grade
+- [x] Segment analysis: mortgage holders with high card use, adjusted for FICO, income and DTI
 - [ ] Challenger model (gradient boosting), scorecard points, PSI monitoring
 - [ ] Cut-off strategy: approval rate vs. bad rate trade-off, expected loss (PD × LGD × EAD)
 
@@ -274,6 +291,7 @@ The day-by-day working notebooks, cleaned up, show how the analysis was built: e
 │   ├── 06_feature_selection_and_split.ipynb
 │   ├── 07_correlation_woe_and_ab_test.ipynb
 │   ├── 08_pd_model_logistic_regression.ipynb
+│   ├── 09_mortgage_holder_segment.ipynb
 │   └── worklog/                 ← cleaned day-by-day working notebooks
 ├── images/                      ← charts used in this README
 └── Data/                        ← raw data (not tracked; see Data/README.md)
