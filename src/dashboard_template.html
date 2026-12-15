@@ -195,6 +195,27 @@
       This is an association, not a causal effect, and the data has no home value or mortgage balance.</p>
   </section>
 
+  <section>
+    <h2>9. Pricing calculator: what rate covers the risk?</h2>
+    <div class="bluf" id="price-bluf"></div>
+    <div class="ab-grid">
+      <label>Cost of funds
+        <select id="pr-cof"><option value="0.03">3%</option><option value="0.04">4%</option><option value="0.05" selected>5%</option>
+          <option value="0.06">6%</option><option value="0.07">7%</option></select></label>
+      <label>Servicing cost <span><input id="pr-serv" type="number" min="0" max="5" step="0.25" value="1"> % of balance / yr</span></label>
+      <label>Acquisition cost <span><input id="pr-acq" type="number" min="0" max="10" step="0.5" value="2"> % of loan, upfront</span></label>
+      <label>Target profit <span><input id="pr-target" type="number" min="0" max="5" step="0.25" value="1.5"> % of balance / yr</span></label>
+    </div>
+    <div class="kpis" id="price-out"></div>
+    <div class="grid2">
+      <div id="chart-price-profit" class="chart"></div>
+      <div id="chart-price-build" class="chart"></div>
+    </div>
+    <p class="note">Debt-consolidation loans, FICO 690–719, 36-month, issued 2014–2015 (all matured). Each loan keeps its real payoff, default timing and recovery;
+      only the rate changes. The model reproduces actual collections to within 0.1%. Costs are assumptions; borrower origination fees are excluded.
+      Higher-rate loans were priced that way because LendingClub judged them riskier, so the dots show that the risk premium fell short, not the effect of raising one borrower's price.</p>
+  </section>
+
   <footer>Built with DuckDB, pandas and Plotly. Source: Kaggle "All Lending Club loan data".
     Bad = Charged Off or 31–120 days late; Good = Fully Paid; other statuses excluded.</footer>
 </main>
@@ -530,7 +551,68 @@ document.querySelectorAll("[data-mort]").forEach(b => b.addEventListener("click"
   drawMortgage();
 }));
 
-function drawAll() { drawYearly(); drawMonthly(); drawBands(); drawMixRate(); drawGrade(); drawDriver(); drawSeparation(); drawIV(); drawDrift(); drawModel(); drawAB(); drawMortgage(); }
+// 9. Pricing calculator
+function drawPricing() {
+  const P = DATA.pricing, g = P.by_cof[document.getElementById("pr-cof").value];
+  const num = id => Math.max(0, parseFloat(document.getElementById(id).value) || 0) / 100;
+  const serv = num("pr-serv"), acq = num("pr-acq"), target = num("pr-target");
+  const profitAt = (cash, years, s, a) => cash.map((c, i) => c - 1 - a - s * years[i]);
+  const solve = (cash, years, s, a, t) => {
+    const gap = profitAt(cash, years, s, a).map((p, i) => p - t * years[i]);
+    for (let i = 1; i < gap.length; i++) if (gap[i - 1] < 0 && gap[i] >= 0) {
+      const r0 = P.rates[i - 1], r1 = P.rates[i];
+      return r0 + (r1 - r0) * (-gap[i - 1]) / (gap[i] - gap[i - 1]);
+    }
+    return gap[0] >= 0 ? P.rates[0] : null;
+  };
+  const funding = solve(g.cash_no_loss, g.years_no_loss, 0, 0, 0);
+  const losses = solve(g.cash, g.years, 0, 0, 0);
+  const even = solve(g.cash, g.years, serv, acq, 0);
+  const price = solve(g.cash, g.years, serv, acq, target);
+  const fmtR = r => (r == null ? "above 24%" : pct(r));
+  document.getElementById("price-bluf").innerHTML = price == null
+    ? `<b>At these costs the required rate is above 24%</b>, outside the range modeled.`
+    : `<b>This segment needs ${pct(even)} to break even and ${pct(price)} to hit the target</b>, vs. ${pct(P.avg_rate)} actually charged
+       (${fmt(P.n_loans)} loans, ${pct(P.bad_rate)} bad). Change the costs to see how the price moves.`;
+  document.getElementById("price-out").innerHTML = [
+    [fmtR(even), "break-even rate"], [fmtR(price), "price with target profit"], [pct(P.avg_rate), "average rate actually charged"],
+  ].map(([v, l]) => `<div class="kpi"><div class="v">${v}</div><div class="l">${l}</div></div>`).join("");
+
+  const curve = profitAt(g.cash, g.years, serv, acq).map(p => p * 100);
+  const obs = g.observed.map(o => ({ ...o, profit: (o.cash - 1 - acq - serv * o.years) * 100 }));
+  const marks = [[even, "Break-even", "right"], [price, "Price", "left"]].filter(([x]) => x != null);
+  Plotly.react("chart-price-profit", [
+    { type: "scatter", mode: "lines", name: "Same customers", x: P.rates, y: curve, line: { color: css("--c1"), width: 2 },
+      hovertemplate: "Rate %{x:.2%}<br>Profit $%{y:.2f} per $100<extra></extra>" },
+    { type: "scatter", mode: "markers", name: "Actual loans", x: obs.map(o => o.avg_rate), y: obs.map(o => o.profit),
+      marker: { color: css("--c2"), size: obs.map(o => 7 + Math.sqrt(o.loans) / 12) },
+      customdata: obs.map(o => [o.bucket, o.bad_rate, o.loans]),
+      hovertemplate: "Charged %{customdata[0]} (avg %{x:.1%})<br>Bad rate %{customdata[1]:.1%}<br>Profit $%{y:.2f} per $100<br>Loans %{customdata[2]:,}<extra></extra>" },
+  ], layout({ xaxis: { tickformat: ".0%", gridcolor: css("--border"), range: [0.04, 0.24] },
+              yaxis: { title: "NPV profit per $100 lent", gridcolor: css("--border"), zeroline: true, zerolinecolor: css("--muted") },
+              shapes: marks.map(([x]) => ({ type: "line", x0: x, x1: x, yref: "paper", y0: 0, y1: 1,
+                                            line: { color: css("--muted"), dash: "dash" } })),
+              annotations: marks.map(([x, label, side]) => ({ x, y: 1, yref: "paper", yanchor: "top", xanchor: side,
+                                            text: (side === "right" ? "" : " ") + label + "<br>" + pct(x) + (side === "right" ? " " : ""),
+                                            align: side, showarrow: false, font: { color: css("--muted"), size: 12 } })),
+              legend: { orientation: "h", x: 0, y: -0.1, yanchor: "top" },
+              margin: { l: 56, r: 16, t: 16, b: 70 } }), CONFIG);
+
+  const steps = [["Funding", funding], ["Credit<br>losses", losses], ["Servicing +<br>acquisition", even], ["Target<br>profit", price]];
+  let prev = 0;
+  const parts = steps.map(([name, r]) => { const add = r == null ? null : r - prev; const base = prev; if (r != null) prev = r; return { name, add, base }; });
+  Plotly.react("chart-price-build", [
+    { type: "bar", x: parts.map(p => p.name), y: parts.map(p => p.base), marker: { color: "rgba(0,0,0,0)" }, hoverinfo: "skip", showlegend: false },
+    { type: "bar", x: parts.map(p => p.name), y: parts.map(p => p.add), showlegend: false,
+      marker: { color: [css("--dim"), css("--c2"), css("--c1"), css("--c3")] },
+      text: parts.map(p => p.add == null ? "" : "+" + (p.add * 100).toFixed(1) + " pp"), textposition: "outside", cliponaxis: false,
+      customdata: parts.map(p => p.name.replace("<br>", " ")), hovertemplate: "%{customdata}: +%{y:.2%}<extra></extra>" },
+  ], layout({ barmode: "stack", yaxis: { title: "Rate needed", tickformat: ".0%", gridcolor: css("--border"), rangemode: "tozero" },
+              xaxis: { tickangle: 0, tickfont: { size: 11 } }, margin: { l: 56, r: 16, t: 16, b: 60 } }), CONFIG);
+}
+["pr-cof", "pr-serv", "pr-acq", "pr-target"].forEach(id => document.getElementById(id).addEventListener("input", drawPricing));
+
+function drawAll() { drawYearly(); drawMonthly(); drawBands(); drawMixRate(); drawGrade(); drawDriver(); drawSeparation(); drawIV(); drawDrift(); drawModel(); drawAB(); drawMortgage(); drawPricing(); }
 drawAll();
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", drawAll);
 </script>

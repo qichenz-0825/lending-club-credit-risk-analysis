@@ -24,6 +24,7 @@ Hover, toggle and filter every result in the browser.
 | 8 | **How big must a pricing A/B test be?** | Detecting a 30% → 32% take-up lift from a 1-point APR cut needs **~8,400 applicants per group** (~2 months at 10k offers/month); halving the lift quadruples the sample. Guardrails: early delinquency and risk-adjusted return. |
 | 9 | **How good is a simple PD model?** | A WOE logistic regression on 8 features scores **out-of-time AUC 0.655 / Gini 0.31 / KS 0.22**, about **90% of grade's Gini (0.34)**, with no overfitting. Discrimination holds out of time but **calibration drifts** (predicted 14.2% vs. actual 14.7%), so the intercept needs recalibrating. |
 | 10 | **Is there a lower-risk group among heavy card users?** | Debt-consolidation borrowers with a **mortgage** and card utilization of 50%+ default less than similar-utilization borrowers without one: **12.7% vs. 17.6%** raw, **13.8% vs. 16.6%** after adjusting for FICO, income and DTI. They are 26% of consolidation loans. |
+| 11 | **What rate does a segment need?** | For debt-consolidation borrowers with FICO 690–719, a loan-level cash-flow model needs **12.7% to break even** and **14.3% with a target profit** (assumed costs), vs. **11.3%** actually charged. Raising the rate on the same customers raises profit, but in the data higher-priced loans in the same FICO band defaulted far more (6% → 26% bad), so **profit did not rise with the rate**. |
 
 ### Recommendations
 1. **Tighten approval or cap exposure in grades E–G** (4.6% of loans) and redirect volume to **B–C**, the best risk-adjusted segment. Don't simply raise E–G rates: higher prices worsen **adverse selection**.
@@ -229,6 +230,24 @@ Try other assumptions in the dashboard's **A/B test planner**. → [notebook 07]
 
 → [notebook 09](Notebooks/09_mortgage_holder_segment.ipynb)
 
+### 9. Pricing a segment: break-even rate and profit vs. rate
+![Profit vs. rate](images/pricing_profit_vs_rate.png)
+
+**Segment:** debt-consolidation loans, FICO 690–719 (74,388 loans, 13.1% bad, 11.3% average rate). **Model** ([`src/pricing.py`](src/pricing.py)): every loan keeps its real payoff month, default timing and recovery; only the rate changes. Re-priced at their own rates, the loans reproduce actual collections to within 0.1%.
+
+| Covers | Rate needed | Added |
+|---|---:|---:|
+| Funding (5%) | 5.0% | 5.0 pp |
+| + credit losses | 10.1% | +5.1 pp |
+| + servicing 1%/yr and acquisition 2% (**break-even**) | **12.7%** | +2.7 pp |
+| + target profit 1.5%/yr (**price**) | **14.3%** | +1.6 pp |
+
+* **Costs are assumptions** (borrower origination fees excluded). Each point of funding cost moves the required rate by about one point.
+* **Same customers:** +2 points of rate ≈ +\$2.5 profit per \$100 lent.
+* **Actual loans:** within the same FICO band, the bad rate rises from 6% at a 7% rate to 26% at 18%, so profit is best around 10–12%. Rates were set by grade, so this shows the risk premium fell short; it cannot separate under-pricing from adverse selection, and it says nothing about borrowers who walk away at a higher price. That needs a pricing test.
+
+Try other costs in the dashboard's **pricing calculator**. → [notebook 10](Notebooks/10_pricing_break_even_rate.ipynb)
+
 ---
 
 ## Limitations
@@ -253,6 +272,7 @@ Try other assumptions in the dashboard's **A/B test planner**. → [notebook 07]
 - [x] A/B test design and sample-size planner for a pricing change
 - [x] PD model: WOE logistic regression; AUC, Gini, KS, calibration; benchmark vs. grade
 - [x] Segment analysis: mortgage holders with high card use, adjusted for FICO, income and DTI
+- [x] Pricing: loan-level cash-flow model, break-even and target rate, profit vs. rate
 - [ ] Challenger model (gradient boosting), scorecard points, PSI monitoring
 - [ ] Cut-off strategy: approval rate vs. bad rate trade-off, expected loss (PD × LGD × EAD)
 
@@ -279,6 +299,7 @@ The day-by-day working notebooks, cleaned up, show how the analysis was built: e
 │   └── 00_create_views.sql      ← cleaning, cohort, target definition, applications (single source of truth)
 ├── src/
 │   ├── lending_db.py            ← CSV → Parquet conversion + DuckDB connection with views
+│   ├── pricing.py               ← loan-level cash-flow model for risk-based pricing
 │   ├── build_dashboard.py       ← exports results to the interactive dashboard
 │   └── dashboard_template.html
 ├── docs/index.html              ← interactive dashboard (GitHub Pages)
@@ -292,6 +313,7 @@ The day-by-day working notebooks, cleaned up, show how the analysis was built: e
 │   ├── 07_correlation_woe_and_ab_test.ipynb
 │   ├── 08_pd_model_logistic_regression.ipynb
 │   ├── 09_mortgage_holder_segment.ipynb
+│   ├── 10_pricing_break_even_rate.ipynb
 │   └── worklog/                 ← cleaned day-by-day working notebooks
 ├── images/                      ← charts used in this README
 └── Data/                        ← raw data (not tracked; see Data/README.md)

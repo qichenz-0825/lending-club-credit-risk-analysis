@@ -11,6 +11,7 @@ import numpy as np
 import pandas as pd
 
 from lending_db import PROJECT_ROOT, get_connection
+from pricing import components, load_segment
 
 OUT = PROJECT_ROOT / "docs" / "index.html"
 TEMPLATE = Path(__file__).with_name("dashboard_template.html")
@@ -160,6 +161,41 @@ def mortgage_segment(con):
     return out
 
 
+def pricing_grid(con):
+    """Present values for the pricing calculator (notebook 10), so the page can solve for any costs.
+
+    For each cost of funds and rate: pv_cash and discounted balance-years per $1 lent.
+    profit = pv_cash - 1 - acquisition - servicing * years; the page interpolates between rates.
+    """
+    seg = load_segment(con, "purpose = 'debt_consolidation' AND fico_range_low BETWEEN 690 AND 715")
+    no_losses = seg.assign(bad_flag=0)
+    rates = np.round(np.arange(0.04, 0.2401, 0.0025), 4)
+    buckets = [(0, 0.08, "<8%"), (0.08, 0.10, "8–10%"), (0.10, 0.12, "10–12%"),
+               (0.12, 0.14, "12–14%"), (0.14, 0.16, "14–16%"), (0.16, 1, "16%+")]
+    grid = {"rates": rates.tolist(), "n_loans": len(seg), "bad_rate": float(seg["bad_flag"].mean()),
+            "avg_rate": float(seg["rate"].mean()), "by_cof": {}}
+    for cof in [0.03, 0.04, 0.05, 0.06, 0.07]:
+        full = [components(seg, r, cof) for r in rates]
+        clean = [components(no_losses, r, cof) for r in rates]
+        observed = []
+        for lo, hi, label in buckets:
+            g = seg[(seg["rate"] >= lo) & (seg["rate"] < hi)]
+            cash = years = 0.0
+            for r, loans in g.groupby("rate"):
+                c, y = components(loans, r, cof)
+                cash += c * len(loans)
+                years += y * len(loans)
+            observed.append({"bucket": label, "loans": len(g), "avg_rate": float(g["rate"].mean()),
+                             "bad_rate": float(g["bad_flag"].mean()),
+                             "cash": cash / len(g), "years": years / len(g)})
+        grid["by_cof"][f"{cof:.2f}"] = {
+            "cash": [round(c, 6) for c, _ in full], "years": [round(y, 6) for _, y in full],
+            "cash_no_loss": [round(c, 6) for c, _ in clean], "years_no_loss": [round(y, 6) for _, y in clean],
+            "observed": observed,
+        }
+    return grid
+
+
 def main():
     con = get_connection()
     data = {}
@@ -295,6 +331,7 @@ def main():
     data["iv"] = feature_iv(con)
     data["model"] = pd_model(con)
     data["mortgage"] = mortgage_segment(con)
+    data["pricing"] = pricing_grid(con)
 
     data["drift"] = records(con, """
         SELECT grade, YEAR(issue_date) AS year, COUNT(*) AS n_loans, AVG(bad_flag) AS bad_rate

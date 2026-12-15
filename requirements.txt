@@ -4,3 +4,4 @@ numpy
 matplotlib>=3.8
 scikit-learn>=1.4
 jupyter
+scipy
